@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Музыка</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: Arial, sans-serif;
+    background: #1a1a2e;
+    color: #eee;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px;
+  }
+  h1 { color: #7fd7ff; margin: 15px 0; }
+  .window {
+    background: #16213e;
+    border: 2px solid #7fd7ff;
+    border-radius: 12px;
+    padding: 25px;
+    width: 90%;
+    max-width: 560px;
+  }
+  label { display: block; color: #aee6ff; margin: 12px 0 5px; font-size: 14px; }
+  button {
+    background: #7fd7ff;
+    color: #1a1a2e;
+    border: none;
+    border-radius: 8px;
+    padding: 12px 24px;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    margin: 15px 8px 0 0;
+  }
+  button:hover { background: #aee6ff; }
+  .del { background: #ff6b6b; }
+  .del:hover { background: #ff9b9b; }
+  #drop {
+    border: 2px dashed #7fd7ff;
+    border-radius: 10px;
+    padding: 22px;
+    text-align: center;
+    color: #aee6ff;
+    cursor: pointer;
+    margin-top: 15px;
+  }
+  #drop.hover { background: #1f2b4d; }
+  #keyDrop {
+    border: 2px dashed #7fd7ff;
+    border-radius: 10px;
+    padding: 20px;
+    text-align: center;
+    color: #aee6ff;
+    cursor: pointer;
+  }
+  #keyDrop.hover { background: #1f2b4d; }
+  .status { min-height: 20px; font-size: 14px; margin-top: 10px; }
+  #pwStatus { color: #ff6b6b; }
+  .hint { font-size: 13px; color: #8899bb; margin-top: 5px; }
+  .trackItem {
+    background: #1f2b4d;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+  }
+  .trackItem span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trStatus { color: #9f9; font-size: 13px; white-space: nowrap; }
+</style>
+</head>
+<body>
+  <h1>🎵 Музыка</h1>
+
+  <!-- Шаг 1: пароль через TXT -->
+  <div class="window" id="gate">
+    <label>Выберите файл с паролем</label>
+    <p class="hint">Загрузите TXT, внутри которого написано <b>_SO2_</b>.<br>
+    После обновления страницы файл запросят заново.</p>
+    <div id="keyDrop">Нажмите здесь или перетащите TXT-файл</div>
+    <input type="file" id="keyPicker" accept=".txt,text/plain" hidden>
+    <div class="status" id="pwStatus"></div>
+  </div>
+
+  <!-- Шаг 2: панель музыки -->
+  <div class="window" id="panel" style="display:none">
+    <label>Загрузка треков</label>
+    <div id="drop">Перетащи сюда музыкальные файлы<br>или нажми, чтобы выбрать</div>
+    <input type="file" id="picker" accept="audio/*" hidden>
+    <div id="list"></div>
+    <button onclick="downloadAll()">⬇ Скачать всё</button>
+    <button class="del" onclick="location.reload()">Выйти</button>
+    <div class="status" id="log"></div>
+  </div>
+
+<script>
+// ===== ПАРОЛЬ: в TXT-файле должно быть написано _SO2_ =====
+const KEY_TEXT = '_SO2_';
+
+// ---------- Вход ----------
+const keyDrop = document.getElementById('keyDrop');
+keyDrop.onclick = () => document.getElementById('keyPicker').click();
+document.getElementById('keyPicker').onchange = e => checkKey(e.target.files);
+keyDrop.ondragover = e => { e.preventDefault(); keyDrop.classList.add('hover'); };
+keyDrop.ondragleave = () => keyDrop.classList.remove('hover');
+keyDrop.ondrop = e => { e.preventDefault(); keyDrop.classList.remove('hover'); checkKey(e.dataTransfer.files); };
+
+function checkKey(files) {
+  const file = files[0];
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    if (String(r.result).includes(KEY_TEXT)) {
+      document.getElementById('gate').style.display = 'none';
+      document.getElementById('panel').style.display = 'block';
+      renderList();
+    } else {
+      document.getElementById('pwStatus').textContent = 'Ошибка: в файле нет правильного пароля.';
+    }
+  };
+  r.readAsText(file);
+}
+
+// ---------- Хранилище треков (IndexedDB) ----------
+let db, tracks = [];
+
+const req = indexedDB.open('musicPanelDB', 1);
+req.onupgradeneeded = e => {
+  e.target.result.createObjectStore('tracks', { keyPath: 'id', autoIncrement: true });
+};
+req.onsuccess = e => { db = e.target.result; renderList(); };
+
+function fmt(s) {
+  if (s > 1073741824) return (s / 1073741824).toFixed(2) + ' ГБ';
+  if (s > 1048576) return (s / 1048576).toFixed(1) + ' МБ';
+  return Math.max(1, Math.round(s / 1024)) + ' КБ';
+}
+
+function renderList() {
+  const box = document.getElementById('list');
+  box.innerHTML = '';
+  const tx = db.transaction('tracks').objectStore('tracks').getAll();
+  tx.onsuccess = () => {
+    tracks = tx.result;
+    if (!tracks.length) {
+      box.innerHTML = '<p class="hint">Пока нет ни одного трека. Загрузи файлы выше.</p>';
+      return;
+    }
+    tracks.forEach((f, i) => {
+      const d = document.createElement('div');
+      d.className = 'trackItem';
+      d.innerHTML = '<span>🎵 ' + f.name + ' — ' + fmt(f.size) + '</span>';
+      const st = document.createElement('span');
+      st.className = 'trStatus';
+      st.id = 'st' + i;
+      d.appendChild(st);
+      const del = document.createElement('button');
+      del.className = 'del';
+      del.textContent = '🗑';
+      del.onclick = () => {
+        const t = db.transaction('tracks', 'readwrite');
+        t.objectStore('tracks').delete(f.id);
+        t.oncomplete = renderList;
+      };
+      d.appendChild(del);
+      box.appendChild(d);
+    });
+  };
+}
+
+// ---------- Загрузка музыки ----------
+const drop = document.getElementById('drop');
+drop.onclick = () => document.getElementById('picker').click();
+document.getElementById('picker').onchange = e => addFiles(e.target.files);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('hover'); };
+drop.ondragleave = () => drop.classList.remove('hover');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('hover'); addFiles(e.dataTransfer.files); };
+
+function addFiles(list) {
+  const files = [...list];
+  const t = db.transaction('tracks', 'readwrite');
+  const st = t.objectStore('tracks');
+  files.forEach(f => st.add({ name: f.name, size: f.size, data: f }));
+  t.oncomplete = () => { renderList(); document.getElementById('picker').value = ''; };
+}
+
+// ---------- Скачивание всех треков ----------
+function saveOne(f, statusId) {
+  return new Promise(resolve => {
+    const el = document.getElementById(statusId);
+    if (el) el.textContent = 'скачивается...';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f.data);
+    a.download = f.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => {
+      if (el) el.textContent = '✓ скачано';
+      resolve();
+    }, 800); // пауза, чтобы браузер успел начать скачивание
+  });
+}
+
+async function downloadAll() {
+  const log = document.getElementById('log');
+  if (!tracks.length) {
+    log.style.color = '#ff6b6b';
+    log.textContent = 'Сначала загрузи треки.';
+    return;
+  }
+  log.style.color = '#aee6ff';
+  log.textContent = 'Скачиваю все треки по очереди...';
+  for (let i = 0; i < tracks.length; i++) {
+    await saveOne(tracks[i], 'st' + i);
+  }
+  log.style.color = '#9f9';
+  log.textContent = '✓ Готово! Все треки скачаны.';
+}
+</script>
+</body>
+</html>
